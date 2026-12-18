@@ -1,0 +1,169 @@
+//! Fixed-point OHLCV Volume Profile Visible Range (POC, VAH, VAL).
+
+pub const SCALE: u64 = 100_000_000;
+const BPS: u64 = 10_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    EmptyBars,
+    InvalidBins,
+    InvalidShare,
+    ZeroPrice,
+    InvalidRange,
+    ZeroVolume,
+    FlatRange,
+    Overflow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bar {
+    pub low: u64,
+    pub high: u64,
+    pub close: u64,
+    pub volume: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BinRow {
+    pub low: u64,
+    pub high: u64,
+    pub volume: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub poc_index: usize,
+    pub poc_low: u64,
+    pub poc_high: u64,
+    pub val: u64,
+    pub vah: u64,
+    pub total_volume: u64,
+    pub value_area_volume: u64,
+    pub bins: Vec<BinRow>,
+}
+
+pub fn compute_profile(bars: &[Bar], num_bins: usize, value_area_bps: u64) -> Result<Profile, Error> {
+    if bars.is_empty() {
+        return Err(Error::EmptyBars);
+    }
+    if num_bins == 0 || num_bins > 1_000 {
+        return Err(Error::InvalidBins);
+    }
+    if value_area_bps == 0 || value_area_bps > BPS {
+        return Err(Error::InvalidShare);
+    }
+
+    let mut min_low = u64::MAX;
+    let mut max_high = 0u64;
+    let mut total_volume = 0u64;
+
+    for b in bars {
+        if b.low == 0 || b.high == 0 || b.close == 0 {
+            return Err(Error::ZeroPrice);
+        }
+        if b.low > b.close || b.close > b.high {
+            return Err(Error::InvalidRange);
+        }
+        if b.volume == 0 {
+            return Err(Error::ZeroVolume);
+        }
+        if b.low < min_low {
+            min_low = b.low;
+        }
+        if b.high > max_high {
+            max_high = b.high;
+        }
+        total_volume = total_volume.checked_add(b.volume).ok_or(Error::Overflow)?;
+    }
+
+    let span = max_high - min_low;
+    if span == 0 {
+        return Err(Error::FlatRange);
+    }
+
+    let count = num_bins as u64;
+    let mut volumes = vec![0u64; num_bins];
+
+    for b in bars {
+        // Typical price = (low + high + close) / 3 in u128, mapped to bin [0, count - 1].
+        let typical = (b.low as u128 + b.high as u128 + b.close as u128) / 3;
+        let offset = typical - min_low as u128;
+        let raw_idx = ((offset * count as u128) / span as u128) as u64;
+        let idx = crate::bins::clamp_bin(raw_idx, count) as usize;
+        volumes[idx] = volumes[idx].checked_add(b.volume).ok_or(Error::Overflow)?;
+    }
+
+    let mut poc_index = 0usize;
+    for i in 1..num_bins {
+        if volumes[i] > volumes[poc_index] {
+            poc_index = i;
+        }
+    }
+
+    let target = crate::bins::target_volume(total_volume, value_area_bps);
+    let mut va_vol = volumes[poc_index];
+    let mut lo = poc_index;
+    let mut hi = poc_index;
+
+    while va_vol < target && (lo > 0 || hi + 1 < num_bins) {
+        let down = if lo > 0 { volumes[lo - 1] } else { 0 };
+        let up = if hi + 1 < num_bins { volumes[hi + 1] } else { 0 };
+        if hi + 1 < num_bins && (lo == 0 || up >= down) {
+            hi += 1;
+            va_vol = va_vol.checked_add(volumes[hi]).ok_or(Error::Overflow)?;
+        } else {
+            lo -= 1;
+            va_vol = va_vol.checked_add(volumes[lo]).ok_or(Error::Overflow)?;
+        }
+    }
+
+    let mut rows = Vec::with_capacity(num_bins);
+    for i in 0..num_bins {
+        let b_low = min_low + ((span as u128 * i as u128) / count as u128) as u64;
+        let b_high = if i + 1 == num_bins {
+            max_high
+        } else {
+            min_low + ((span as u128 * (i as u128 + 1)) / count as u128) as u64
+        };
+        rows.push(BinRow { low: b_low, high: b_high, volume: volumes[i] });
+    }
+
+    Ok(Profile {
+        poc_index,
+        poc_low: rows[poc_index].low,
+        poc_high: rows[poc_index].high,
+        val: rows[lo].low,
+        vah: rows[hi].high,
+        total_volume,
+        value_area_volume: va_vol,
+        bins: rows,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computes_poc_and_70_percent_value_area() {
+        let bars = [
+            Bar { low: 100 * SCALE, high: 110 * SCALE, close: 105 * SCALE, volume: 10 * SCALE },
+            Bar { low: 110 * SCALE, high: 120 * SCALE, close: 115 * SCALE, volume: 50 * SCALE },
+            Bar { low: 120 * SCALE, high: 130 * SCALE, close: 125 * SCALE, volume: 25 * SCALE },
+            Bar { low: 130 * SCALE, high: 140 * SCALE, close: 135 * SCALE, volume: 15 * SCALE },
+        ];
+        let p = compute_profile(&bars, 4, 7_000).unwrap();
+        assert_eq!(p.poc_index, 1);
+        assert_eq!(p.total_volume, 100 * SCALE);
+        assert_eq!(p.value_area_volume, 75 * SCALE);
+        assert_eq!(p.val, 110 * SCALE);
+        assert_eq!(p.vah, 130 * SCALE);
+    }
+
+    #[test]
+    fn rejects_invalid_inputs() {
+        assert_eq!(compute_profile(&[], 4, 7_000), Err(Error::EmptyBars));
+        let bad = [Bar { low: 110 * SCALE, high: 100 * SCALE, close: 105 * SCALE, volume: SCALE }];
+        assert_eq!(compute_profile(&bad, 4, 7_000), Err(Error::InvalidRange));
+    }
+}

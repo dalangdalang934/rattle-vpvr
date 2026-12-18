@@ -1,0 +1,7 @@
+//! Offline fixed-point OHLCV Volume Profile (POC, VAH, VAL) for Rattle.
+#![dialect(Rust)]
+
+mod bins;
+mod profile;
+
+pub use profile::{Bar, BinRow, Error, Profile, SCALE, compute_profile};

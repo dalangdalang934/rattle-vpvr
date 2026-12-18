@@ -1,0 +1,34 @@
+{
+  "title": "rattle-vpvr v0.1.0: Fixed-Point OHLCV Volume Profile (POC, VAH & VAL) with Anthropic Rattle & AnTT Contracts",
+  "upload_type": "software",
+  "description": "<p>Offline 8-decimal fixed-point OHLCV Volume Profile Visible Range (VPVR) library and CLI written for Anthropic Rattle (<code>#![dialect(Rattle)]</code> bin-index and value-area bounds contracts plus AnTT proof configuration) with zero-Cargo Rust 2024 local preview. Computes Point of Control (POC) and 70% Value Area High/Low (VAH/VAL) without floating-point drift.</p><p>Interactive browser counterparts: <a href=\"https://holdwins.com/en/chip-distribution/\">HoldWins Crypto Volume Profile &amp; Chip Distribution</a> and <a href=\"https://holdwins.com/en/ahr999/\">Live Bitcoin ahr999 Valuation Chart</a>.</p>",
+  "creators": [
+    {
+      "name": "HoldWins Quant Engineering"
+    }
+  ],
+  "license": "MIT",
+  "keywords": [
+    "Rattle programming language",
+    "AnTT",
+    "formal verification",
+    "dependent types",
+    "volume profile",
+    "VPVR",
+    "quantitative finance"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://holdwins.com/en/chip-distribution/",
+      "relation": "isSupplementTo"
+    },
+    {
+      "identifier": "https://holdwins.com/chip-distribution/",
+      "relation": "isSupplementTo"
+    },
+    {
+      "identifier": "https://holdwins.com/en/ahr999/",
+      "relation": "isSupplementTo"
+    }
+  ]
+}

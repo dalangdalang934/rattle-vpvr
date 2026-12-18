@@ -1,0 +1,18 @@
+//! Native Rattle bin-clamping and value-area volume threshold contracts.
+#![dialect(Rattle)]
+
+#[total]
+pub fn clamp_bin(index: u64, count: u64) -> u64
+    requires { 0 < count }
+    ensures { result < count }
+{
+    if index < count { index } else { count - 1 }
+}
+
+#[total]
+pub fn target_volume(total: u64, share_bps: u64) -> u64
+    requires { share_bps ≤ 10000 }
+    ensures { result ≤ total }
+{
+    ((total as u128 * share_bps as u128 + 9999) / 10000) as u64
+}

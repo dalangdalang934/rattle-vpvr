@@ -1,0 +1,111 @@
+use rattle_vpvr::{Bar, Error, SCALE, compute_profile};
+
+const USAGE: &str = "Rattle VPVR | Fixed-point OHLCV Volume Profile (POC, VAL, VAH)
+Usage: vpvr BINS VALUE_AREA_BPS LOW:HIGH:CLOSE:VOLUME [...]
+Example: vpvr 4 7000 100:110:105:10 110:120:115:50 120:130:125:25 130:140:135:15";
+
+fn parse_dec(text: &str) -> Result<u64, &'static str> {
+    let invalid = "expected nonnegative decimal with at most 8 places";
+    let (whole, frac) = match text.split_once('.') {
+        Some((_, "")) => return Err(invalid),
+        Some(p) => p,
+        None => (text, ""),
+    };
+    if whole.is_empty() || frac.len() > 8 {
+        return Err(invalid);
+    }
+    let mut val = 0u64;
+    for part in [whole, frac] {
+        for b in part.bytes() {
+            if !b.is_ascii_digit() {
+                return Err(invalid);
+            }
+            val = val.checked_mul(10).and_then(|v| v.checked_add((b - b'0') as u64)).ok_or("overflow")?;
+        }
+    }
+    for _ in frac.len()..8 {
+        val = val.checked_mul(10).ok_or("overflow")?;
+    }
+    Ok(val)
+}
+
+fn fmt_dec(v: u64) -> String {
+    let whole = v / SCALE;
+    let frac = v % SCALE;
+    if frac == 0 {
+        format!("{whole}")
+    } else {
+        let s = format!("{frac:08}");
+        format!("{whole}.{}", s.trim_end_matches('0'))
+    }
+}
+
+fn parse_bar(arg: &str) -> Result<Bar, &'static str> {
+    let parts: Vec<&str> = arg.split(':').collect();
+    if parts.len() != 4 {
+        return Err("expected LOW:HIGH:CLOSE:VOLUME");
+    }
+    Ok(Bar {
+        low: parse_dec(parts[0])?,
+        high: parse_dec(parts[1])?,
+        close: parse_dec(parts[2])?,
+        volume: parse_dec(parts[3])?,
+    })
+}
+
+pub fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
+        println!("{USAGE}");
+        return;
+    }
+    if args.len() < 3 {
+        eprintln!("{USAGE}");
+        std::process::exit(1);
+    }
+    let bins: usize = args[0].parse().unwrap_or(0);
+    let share_bps: u64 = args[1].parse().unwrap_or(0);
+    let mut bars = Vec::new();
+    for raw in &args[2..] {
+        match parse_bar(raw) {
+            Ok(b) => bars.push(b),
+            Err(msg) => {
+                eprintln!("error: {msg} ({raw})");
+                std::process::exit(1);
+            }
+        }
+    }
+    match compute_profile(&bars, bins, share_bps) {
+        Ok(p) => {
+            println!(
+                "POC=[{}, {}] (bin #{}) | VAL={} | VAH={} | VA_VOL={}/{}",
+                fmt_dec(p.poc_low),
+                fmt_dec(p.poc_high),
+                p.poc_index,
+                fmt_dec(p.val),
+                fmt_dec(p.vah),
+                fmt_dec(p.value_area_volume),
+                fmt_dec(p.total_volume)
+            );
+            for (i, row) in p.bins.iter().enumerate() {
+                let mark = if i == p.poc_index { " <-- POC" } else { "" };
+                println!("  bin #{i}: [{}, {}] vol={}{mark}", fmt_dec(row.low), fmt_dec(row.high), fmt_dec(row.volume));
+            }
+        }
+        Err(err) => {
+            let msg = match err {
+                Error::EmptyBars => "no OHLCV bars supplied",
+                Error::InvalidBins => "bins must be 1..=1000",
+                Error::InvalidShare => "value area share_bps must be 1..=10000",
+                Error::ZeroPrice => "prices must be positive",
+                Error::InvalidRange => "bar must satisfy low <= close <= high",
+                Error::ZeroVolume => "volume must be positive",
+                Error::FlatRange => "overall price span must be nonzero",
+                Error::Overflow => "arithmetic overflow",
+            };
+            eprintln!("error: {msg}");
+            std::process::exit(1);
+        }
+    }
+}
+
